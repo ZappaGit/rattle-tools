@@ -3,6 +3,7 @@
 Subcommands:
   dev TARGET [--only PREFIX] [--facts]   run `bazel run //PKG:NAME.dev`, list open goals, diff against last run
   explain MESSAGE | -                    match a message against the table in references/errors.md
+  verify TARGET [--root DIR]             `bazel build` of the crate; its exit code is the only verdict
   new NAME [--dir PATH]                  scaffold a crate with the five files from SKILL.md
 
 `.dev` gives no verdict. Only `bazel build` does, so this tool never reports a pass as proof.
@@ -109,16 +110,29 @@ def diff_goals(previous: dict[str, str], current: dict[str, str]) -> tuple[list[
     return closed, new, still_open
 
 
-def dev_label(target: str) -> str:
-    """`lab/sift` and `//lab/sift:sift` both name `//lab/sift:sift.dev`."""
+def rule_label(target: str) -> str:
+    """`lab/sift`, `//lab/sift` and `//lab/sift:sift.dev` all name the rule `//lab/sift:sift`."""
     if target.startswith("//"):
         package, _, rule = target[2:].partition(":")
         rule = rule or package.rsplit("/", 1)[-1]
     else:
         package = target.strip("/")
         rule = package.rsplit("/", 1)[-1]
-    rule = rule.removesuffix(".dev")
-    return f"//{package}:{rule}.dev"
+    return f"//{package}:{rule.removesuffix('.dev')}"
+
+
+def dev_label(target: str) -> str:
+    """`lab/sift` and `//lab/sift:sift` both name `//lab/sift:sift.dev`."""
+    return f"{rule_label(target)}.dev"
+
+
+def verify_command(target: str) -> list[str]:
+    return ["bazel", "build", rule_label(target)]
+
+
+def verify_summary(target: str, exit_code: int, log: str) -> dict:
+    """The verdict is Bazel's own: `bazel build` exiting with 0 is the only pass."""
+    return {"target": target, "verdict": exit_code == 0, "exit_code": exit_code, "log": log}
 
 
 def find_workspace(start: Path) -> Path:
@@ -215,8 +229,32 @@ def _comparison(state_file: Path, problems: list[Problem]) -> list[str]:
     return diff_lines(closed, new, still_open, had_state)
 
 
+def _workspace(args: argparse.Namespace) -> Path:
+    return find_workspace(Path(args.root).resolve() if args.root else Path.cwd().resolve())
+
+
+def _crate_args(args: argparse.Namespace) -> str:
+    """The arguments that name the crate again, for a command to copy."""
+    return f"{args.target} --root {args.root}" if args.root else args.target
+
+
+def run_verify(args: argparse.Namespace) -> int:
+    label = rule_label(args.target)
+    result = subprocess.run(verify_command(args.target), cwd=_workspace(args), capture_output=True, text=True, check=False)
+    output = result.stdout + result.stderr
+    log_file = state_dir() / f"{_state_name(label)}.build.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.write_text(output, encoding="utf-8")
+    summary = verify_summary(args.target, result.returncode, str(log_file))
+    if not summary["verdict"]:
+        print("\n".join(output.splitlines()[-TAIL_LINES:]))
+    print(f"Verdict: {'PASS' if summary['verdict'] else 'FAIL'} (bazel build exit {summary['exit_code']}).")
+    print(f"Full log: {log_file}")
+    return summary["exit_code"]
+
+
 def run_dev(args: argparse.Namespace) -> int:
-    workspace = find_workspace(Path(args.root).resolve() if args.root else Path.cwd().resolve())
+    workspace = _workspace(args)
     label = dev_label(args.target)
     command = ["bazel", "run", label]
     if args.only:
@@ -240,7 +278,7 @@ def run_dev(args: argparse.Namespace) -> int:
         print(line)
     print(f"Full log: {log_file}")
     if not problems:
-        print("No open goals. The trial passes; run `bazel build` for the verdict.")
+        print(f"Sin metas abiertas en .dev. Veredicto: ejecuta `rattle_tools.py verify {_crate_args(args)}`")
         return 0
     print("`.dev` gives no verdict. Run `bazel build` when the goals are answered.")
     return 1
@@ -369,6 +407,11 @@ def build_parser() -> argparse.ArgumentParser:
     dev.add_argument("--facts", action="store_true", help="also print what each goal may use")
     dev.add_argument("--root", help="Bazel workspace (default: nearest MODULE.bazel above the current folder)")
     dev.set_defaults(func=run_dev)
+
+    verify = commands.add_parser("verify", help="the verdict: bazel build of the crate, exit code passed through")
+    verify.add_argument("target", help="lab/sift or //lab/sift:sift")
+    verify.add_argument("--root", help="Bazel workspace (default: nearest MODULE.bazel above the current folder)")
+    verify.set_defaults(func=run_verify)
 
     explain_cmd = commands.add_parser("explain", help="match a message against references/errors.md")
     explain_cmd.add_argument("message", help="the message text, or - to read stdin")

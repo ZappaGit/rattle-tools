@@ -29,6 +29,15 @@ python3 $R explain "open \`returns\` after \`.filter(..).count()\`"
 some_command 2>&1 | python3 $R explain -
 ```
 
+## `dev` and `verify`
+
+- `dev` is for iterating. It runs `.dev`, which checks the crate's contracts quickly and does not give a verdict.
+- `verify` is the verdict. It runs `bazel build //PKG:NAME` and passes Bazel's exit code through. Only exit code 0 is a pass.
+
+```sh
+python3 $R verify sift --root lab   # Verdict: PASS (bazel build exit 0).
+```
+
 ## What `dev` does
 
 - Runs `bazel run //PKG:NAME.dev` (`-- --only PREFIX` when `--only` is given).

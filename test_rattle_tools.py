@@ -128,6 +128,24 @@ class TargetTest(unittest.TestCase):
         self.assertEqual(rt.dev_label("//lab/sift:core"), "//lab/sift:core.dev")
 
 
+class VerifyTest(unittest.TestCase):
+    def test_build_label_is_the_rule_without_the_dev_suffix(self):
+        self.assertEqual(rt.rule_label("lab/sift"), "//lab/sift:sift")
+        self.assertEqual(rt.rule_label("//lab/sift:core.dev"), "//lab/sift:core")
+
+    def test_verify_runs_bazel_build_on_the_rule(self):
+        self.assertEqual(rt.verify_command("sift"), ["bazel", "build", "//sift:sift"])
+
+    def test_zero_exit_code_is_a_passing_verdict(self):
+        summary = rt.verify_summary("sift", 0, "log.txt")
+        self.assertEqual(summary, {"target": "sift", "verdict": True, "exit_code": 0, "log": "log.txt"})
+
+    def test_nonzero_exit_code_is_a_failing_verdict(self):
+        summary = rt.verify_summary("sift", 1, "log.txt")
+        self.assertFalse(summary["verdict"])
+        self.assertEqual(summary["exit_code"], 1)
+
+
 class ExplainTest(unittest.TestCase):
     def test_finds_table_rows_whose_seen_text_shares_words(self):
         # Arrange
