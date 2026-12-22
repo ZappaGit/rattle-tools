@@ -1,0 +1,165 @@
+"""Tests for rattle_tools. Run with: python3 -m unittest -v test_rattle_tools.py"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import rattle_tools as rt
+
+FIXTURES = Path(__file__).parent / "fixtures"
+REPO = Path(__file__).resolve().parent.parent
+ERRORS_MD = REPO / "rattle" / "skills" / "rattle" / "references" / "errors.md"
+
+
+def read_fixture(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+class ParseProblemsTest(unittest.TestCase):
+    def test_open_goal_output_yields_one_problem_with_its_goal(self):
+        # Arrange
+        text = read_fixture("dev_sift_open_goals.txt")
+
+        # Act
+        problems = rt.parse_problems(text)
+
+        # Assert
+        self.assertEqual(len(problems), 1)
+        problem = problems[0]
+        self.assertIn("`find` has goals that its tactic doesn't prove", problem.message)
+        self.assertEqual(problem.location, "lab/sift/src/lib.rt:19")
+        self.assertEqual([g.name for g in problem.goals], ["returns-clause-miss"])
+        self.assertEqual(problem.goals[0].line, 30)
+        self.assertIn("result ≡ None", problem.goals[0].statement)
+
+    def test_passing_output_yields_no_problems(self):
+        # Arrange
+        text = read_fixture("dev_passing.txt")
+
+        # Act
+        problems = rt.parse_problems(text)
+
+        # Assert
+        self.assertEqual(problems, [])
+        self.assertTrue(rt.passed_trial(text))
+
+    def test_failing_output_does_not_claim_a_passed_trial(self):
+        # Arrange
+        text = read_fixture("dev_sift_open_goals.txt")
+
+        # Act / Assert
+        self.assertFalse(rt.passed_trial(text))
+
+    def test_rust_style_error_without_goals_is_kept_with_empty_goal_list(self):
+        # Arrange
+        text = "error: this pattern should have 17 parts\nfound 1 error\n"
+
+        # Act
+        problems = rt.parse_problems(text)
+
+        # Assert
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].goals, [])
+
+
+class DiffTest(unittest.TestCase):
+    def test_reports_closed_new_and_still_open_goals(self):
+        # Arrange
+        previous = {"find::a": "x", "find::b": "y"}
+        current = {"find::b": "y", "find::c": "z"}
+
+        # Act
+        closed, new, still_open = rt.diff_goals(previous, current)
+
+        # Assert
+        self.assertEqual(closed, ["find::a"])
+        self.assertEqual(new, ["find::c"])
+        self.assertEqual(still_open, ["find::b"])
+
+    def test_goal_keys_use_the_function_name_and_goal_name(self):
+        # Arrange
+        problems = rt.parse_problems(read_fixture("dev_sift_open_goals.txt"))
+
+        # Act
+        keys = rt.goal_keys(problems)
+
+        # Assert
+        self.assertEqual(list(keys), ["find::returns-clause-miss"])
+
+
+class TargetTest(unittest.TestCase):
+    def test_path_becomes_dev_label_named_after_last_folder(self):
+        self.assertEqual(rt.dev_label("lab/sift"), "//lab/sift:sift.dev")
+
+    def test_full_label_keeps_its_rule_name_and_drops_dev_suffix(self):
+        self.assertEqual(rt.dev_label("//lab/sift:core.dev"), "//lab/sift:core.dev")
+        self.assertEqual(rt.dev_label("//lab/sift:core"), "//lab/sift:core.dev")
+
+
+class ExplainTest(unittest.TestCase):
+    def test_finds_table_rows_whose_seen_text_shares_words(self):
+        # Arrange
+        message = "open `returns` after `.filter(..).count()`"
+
+        # Act
+        matches = rt.explain(message, ERRORS_MD.read_text(encoding="utf-8"))
+
+        # Assert
+        self.assertTrue(matches)
+        self.assertIn("filter", matches[0].seen)
+
+    def test_unrelated_text_matches_nothing(self):
+        matches = rt.explain("zzqq xxyy", ERRORS_MD.read_text(encoding="utf-8"))
+        self.assertEqual(matches, [])
+
+
+class ScaffoldTest(unittest.TestCase):
+    def test_new_crate_has_the_five_files_and_uses_its_name(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "demo"
+
+            # Act
+            rt.scaffold("demo", target)
+
+            # Assert
+            for relative in [
+                "BUILD.bazel",
+                "src/lib.rt",
+                "specs/Lib.antt",
+                "proofs/Lib.antt",
+                "proofs/Invariants.antt",
+            ]:
+                self.assertTrue((target / relative).is_file(), relative)
+            build = (target / "BUILD.bazel").read_text(encoding="utf-8")
+            self.assertIn('rattle_library(name = "demo"', build)
+            self.assertNotIn("{name}", (target / "proofs" / "Lib.antt").read_text(encoding="utf-8"))
+
+    def test_refuses_to_overwrite_an_existing_crate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "demo"
+            target.mkdir()
+            with self.assertRaises(FileExistsError):
+                rt.scaffold("demo", target)
+
+    def test_rejects_names_that_are_not_rattle_identifiers(self):
+        with self.assertRaises(ValueError):
+            rt.scaffold("Bad-Name", Path("/nonexistent/x"))
+
+
+class StateTest(unittest.TestCase):
+    def test_round_trips_goal_state_as_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            rt.save_state(path, {"find::a": "statement"})
+            self.assertEqual(json.loads(path.read_text())["open"], {"find::a": "statement"})
+            self.assertEqual(rt.load_state(path), {"find::a": "statement"})
+
+    def test_missing_state_is_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(rt.load_state(Path(tmp) / "none.json"), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
