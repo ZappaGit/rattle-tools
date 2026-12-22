@@ -96,6 +96,12 @@ def goal_keys(problems: list[Problem]) -> dict[str, str]:
     }
 
 
+def comparable(problems: list[Problem]) -> bool:
+    """A run is comparable only if every error names its goals. Otherwise a goal may have vanished
+    because checking stopped early, not because it was proved."""
+    return all(problem.goals for problem in problems)
+
+
 def diff_goals(previous: dict[str, str], current: dict[str, str]) -> tuple[list[str], list[str], list[str]]:
     closed = sorted(set(previous) - set(current))
     new = sorted(set(current) - set(previous))
@@ -197,6 +203,18 @@ def _state_name(label: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_")
 
 
+def _comparison(state_file: Path, problems: list[Problem]) -> list[str]:
+    """Compares with the last comparable run. A run that isn't comparable neither reports nor saves."""
+    if not comparable(problems):
+        return ["Diff skipped: an error has no goal, so a missing goal proves nothing. Fix that error and rerun."]
+    had_state = state_file.is_file()
+    previous = load_state(state_file)
+    current = goal_keys(problems)
+    closed, new, still_open = diff_goals(previous, current)
+    save_state(state_file, current)
+    return diff_lines(closed, new, still_open, had_state)
+
+
 def run_dev(args: argparse.Namespace) -> int:
     workspace = find_workspace(Path(args.root).resolve() if args.root else Path.cwd().resolve())
     label = dev_label(args.target)
@@ -212,16 +230,13 @@ def run_dev(args: argparse.Namespace) -> int:
         return 2
 
     state_file = state_dir() / f"{_state_name(label)}.json"
-    previous = load_state(state_file)
-    current = goal_keys(problems)
-    closed, new, still_open = diff_goals(previous, current)
-    save_state(state_file, current)
     log_file = state_file.with_suffix(".last.log")
+    log_file.parent.mkdir(parents=True, exist_ok=True)
     log_file.write_text(output, encoding="utf-8")
 
     for line in summary_lines(problems, args.facts, ERRORS_MD.read_text(encoding="utf-8")):
         print(line)
-    for line in diff_lines(closed, new, still_open, bool(previous)):
+    for line in _comparison(state_file, problems):
         print(line)
     print(f"Full log: {log_file}")
     if not problems:

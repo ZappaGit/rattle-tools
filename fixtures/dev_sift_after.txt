@@ -1,0 +1,15 @@
+sift passes its trial. Only a build checks the rest, and gives a verdict.
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //sift:sift.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //sift:sift.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //sift:sift.dev (0 packages loaded, 0 targets configured).
+INFO: Found 1 target...
+Target //sift:sift.dev up-to-date:
+  bazel-bin/sift/sift.dev
+INFO: Elapsed time: 0.683s, Critical Path: 0.02s
+INFO: 2 processes: 2 internal.
+INFO: Build completed successfully, 2 total actions
+INFO: Running command line: bazel-bin/sift/sift.dev

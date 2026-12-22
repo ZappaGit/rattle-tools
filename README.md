@@ -1,48 +1,69 @@
 # rattle-tools
 
-Pequeña herramienta (solo librería estándar de Python 3.10+) para el bucle de pruebas de Rattle descrito en `rattle/skills/rattle/SKILL.md`. Es un complemento local: no modifica el repositorio upstream de `rattle/`.
+A small helper for the prove loop of [Rattle](https://github.com/anthropics/rattle), as described in `rattle/skills/rattle/SKILL.md`. It uses only the Python standard library (3.10+) and does not modify the Rattle tree.
 
-## Uso
+## Setup
 
-Desde cualquier carpeta dentro del workspace de Bazel (`rattle/rattle`), o con `--root`:
+Rattle's compiler and proofs are built by Bazel, so the crates you write live in a Bazel workspace that depends on Rattle. This repository keeps that workspace in `lab/`, which is ignored by git:
+
+```sh
+mkdir lab   # then create lab/MODULE.bazel, lab/.bazelrc and lab/.bazelversion, copied from rattle/rattle
+```
+
+`lab/MODULE.bazel` declares `bazel_dep(name = "rattle")` with `local_path_override(module_name = "rattle", path = "../../rattle/rattle")`, and registers the same Rust toolchain as Rattle, because a root module must register its own toolchain. Bazel only reads the Rattle tree.
+
+## Usage
 
 ```sh
 R=/home/diego/lab-rattle/rattle-tools/rattle_tools.py
 
-# Crear un crate con los cinco archivos de SKILL.md (imports incluidos)
+# Scaffold a crate (the five files of SKILL.md) inside the lab workspace
 python3 $R new sift --dir lab
 
-# Ejecutar `.dev` y listar las metas abiertas, con su enunciado y la línea del archivo
-python3 $R dev lab/sift
-python3 $R dev lab/sift --only find --facts   # solo funciones que empiezan por "find"; muestra lo que cada meta puede usar
+# Iterate: run the crate's .dev target and list its open goals
+python3 $R dev sift --root lab
+python3 $R dev sift --root lab --only find --facts   # only functions starting with "find"; show what each goal may use
 
-# Buscar en references/errors.md qué causa un mensaje y cómo se escribe la respuesta
+# Look up a message in references/errors.md
 python3 $R explain "open \`returns\` after \`.filter(..).count()\`"
 some_command 2>&1 | python3 $R explain -
 ```
 
-## Qué hace `dev`
+## What `dev` does
 
-- Ejecuta `bazel run //PKG:NAME.dev` (con `-- --only PREFIX` si se pasa `--only`).
-- Muestra cada error de antt con sus metas abiertas y una pista de `errors.md` cuando reconoce el caso.
-- Compara con la última ejecución del mismo target: cuántas metas se cerraron, cuántas son nuevas y cuántas siguen abiertas. Las metas se identifican por `función::meta`, no por número de línea.
-- Guarda el log completo en `~/.cache/rattle-tools/`.
+- Runs `bazel run //PKG:NAME.dev` (`-- --only PREFIX` when `--only` is given).
+- Prints each error from antt with its open goals, and a hint from `errors.md` when a row matches.
+- Compares with the last comparable run of the same target: goals closed, new, and still open. Goals are identified as `function::goal`, not by line number, so edits that move lines do not confuse the comparison.
+- Stores the full log in `~/.cache/rattle-tools/`.
+- If an error has no goal, the run is not comparable: a goal can disappear because checking stopped early, so nothing is reported as closed and the state is not saved.
 
-`.dev` **no da veredicto**. La herramienta lo repite: el veredicto es `bazel build` con código 0.
+`.dev` **gives no verdict**. The tool says so: the verdict is `bazel build` exiting with 0.
 
-Códigos de salida: `0` sin metas abiertas, `1` con metas o errores, `2` si Bazel falló antes de comprobar nada (se imprimen las últimas líneas).
+Exit codes of `dev`: `0` no open goals, `1` open goals or errors, `2` Bazel failed before any check ran (the last lines of its output are printed).
 
-## Pruebas
+## Tests
 
 ```sh
 cd /home/diego/lab-rattle/rattle-tools
 python3 -m unittest -v test_rattle_tools.py
 ```
 
-Los fixtures en `fixtures/` son salidas reales de Bazel: `dev_sift_open_goals.txt` (un crate con una meta abierta) y `dev_passing.txt` (un crate que pasa el trial). Si cambia el formato de salida de antt, actualiza primero los fixtures.
+The fixtures in `fixtures/` are real Bazel output, captured from a crate in the lab workspace:
 
-## Limitaciones
+| File | Content |
+|---|---|
+| `dev_sift_before.txt` | one open goal, `find::returns-clause-miss` |
+| `dev_sift_after.txt` | the same crate after answering that goal; the trial passes |
+| `dev_sift_parse_error.txt` | an error with no goal (a misplaced `from` line) |
+| `dev_passing.txt` | a crate that passes its trial |
 
-- `explain` compara palabras, así que puede proponer una fila poco relacionada. Revísala antes de aplicarla.
-- Las plantillas de `new` son copias del ejemplo `sift` de SKILL.md. Si el SKILL cambia, hay que actualizar `TEMPLATES` en `rattle_tools.py`.
-- No se verificó un cierre completo de metas (responder una meta y ver que pase a "closed"). La lógica de comparación está probada con pruebas unitarias.
+The tests check that answering the goal moves it from open to closed. If the antt output format changes, recapture the fixtures first.
+
+## Limitations
+
+- `explain` compares words, so it can propose a loosely related row. Check it before you apply it.
+- The `new` templates are copied from the `sift` example in SKILL.md. If the skill changes, update `TEMPLATES` in `rattle_tools.py`.
+
+## Attribution
+
+The templates and hints are based on `skills/rattle` from Rattle, Apache-2.0, Copyright 2026 Anthropic PBC. See [NOTICE](NOTICE).

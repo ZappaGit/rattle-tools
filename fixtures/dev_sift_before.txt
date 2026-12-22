@@ -1,0 +1,52 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //sift:sift.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //sift:sift.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //sift:sift.dev (0 packages loaded, 0 targets configured).
+INFO: Found 1 target...
+Target //sift:sift.dev up-to-date:
+  bazel-bin/sift/sift.dev
+INFO: Elapsed time: 2.143s, Critical Path: 0.05s
+INFO: 1 process: 1 internal.
+INFO: Build completed successfully, 1 total action
+INFO: Running command line: bazel-bin/sift/sift.dev
+error: `find` has goals that its tactic doesn't prove
+  --> sift/src/lib.rt:19:1
+   |
+19 | pub fn find(items: &[u32], key: u32) -> Option<usize>
+   | ^
+    given loop-i : find-loop-i → Type κ
+    given loop-i-measure : find-loop-i-measure → ℕ
+      -- find-loop-i is { this-call : ThisCall; args : { items : slice-RefSlice-Value ℕ; key : ℕ; }; items : slice-RefSlice-Value ℕ; key : ℕ; i : ℕ; i-initial : ℕ; target : Target; }
+      -- find-loop-i-measure is { args : { items : List ℕ; key : ℕ; }; items : List ℕ; key : ℕ; i : ℕ; }
+      this-call : ThisCall
+      args : { items : slice-RefSlice-Value ℕ; key : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { items-length : (2 * (length args.items.now)) < (address_space target); items-items : EachItem ℕ (λ item. item < (2 ^ 32)) args.items.now; key : args.key < (2 ^ 32); }
+      loop-i : { i : ℕ; invariant : find.loop-i { this-call = this-call; args = args; items = args.items; key = args.key; i = loop-i.i; i-initial = 0; target = target; }; }
+      ranges-loop-i : { i : loop-i.i < (address_space target); }
+      len : { result : ℕ; ensures : { value : ⟦result ≡ length self.now⟧ where self = args.items, result = len.result; }; range : len.result < (address_space target); }
+      loop-i-test : { is : loop-i.i < len.result; }
+      element-items : { value : ℕ; is : get_elem? args.items.now loop-i.i ≡ Some element-items.value; }
+      ranges-items : { value : element-items.value < (2 ^ 32); }
+      if-items-key : { is : element-items.value ≡ args.key; }
+      -- no longer known: if-items-key
+      if-items-key : { is : ¬ (element-items.value ≡ args.key); }
+      i : { result : ℕ; is : i.result ≡ loop-i.i + 1; range : i.result < (address_space target); }
+      -- no longer known: loop-i-test, element-items, ranges-items, if-items-key, i
+      loop-i-test : { is : len.result ≤ loop-i.i; }
+    goal returns-clause-miss, line 30 : ⟦result ≡ None → (i : ℕ) → item_at items.now i ≢ Some key⟧ where items = args.items, key = args.key, result = option-Option-make-None ℕ
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.sift.crate.needs use find-returns-clause-miss-goal
+      pub find-returns-clause-miss {𝓁} : find-returns-clause-miss-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      find-returns-clause-miss known = grind_qf
+
+found 1 error

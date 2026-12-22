@@ -63,6 +63,37 @@ class ParseProblemsTest(unittest.TestCase):
         self.assertEqual(problems[0].goals, [])
 
 
+class ClosedGoalsEndToEndTest(unittest.TestCase):
+    def test_answering_a_goal_moves_it_from_open_to_closed(self):
+        # Arrange
+        before = rt.goal_keys(rt.parse_problems(read_fixture("dev_sift_before.txt")))
+        after = rt.goal_keys(rt.parse_problems(read_fixture("dev_sift_after.txt")))
+
+        # Act
+        closed, new, still_open = rt.diff_goals(before, after)
+
+        # Assert
+        self.assertEqual(list(before), ["find::returns-clause-miss"])
+        self.assertEqual(closed, ["find::returns-clause-miss"])
+        self.assertEqual((new, still_open), ([], []))
+        self.assertTrue(rt.passed_trial(read_fixture("dev_sift_after.txt")))
+
+    def test_run_with_an_error_that_has_no_goal_is_not_comparable(self):
+        # Arrange: a parse error hides the goal, so it must not look closed
+        problems = rt.parse_problems(read_fixture("dev_sift_parse_error.txt"))
+
+        # Act / Assert
+        self.assertFalse(rt.comparable(problems))
+        self.assertEqual(rt.goal_keys(problems), {})
+
+    def test_run_where_every_error_has_goals_is_comparable(self):
+        problems = rt.parse_problems(read_fixture("dev_sift_before.txt"))
+        self.assertTrue(rt.comparable(problems))
+
+    def test_clean_run_is_comparable(self):
+        self.assertTrue(rt.comparable([]))
+
+
 class DiffTest(unittest.TestCase):
     def test_reports_closed_new_and_still_open_goals(self):
         # Arrange

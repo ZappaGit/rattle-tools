@@ -1,0 +1,21 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //sift:sift.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //sift:sift.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //sift:sift.dev (0 packages loaded, 0 targets configured).
+INFO: Found 1 target...
+Target //sift:sift.dev up-to-date:
+  bazel-bin/sift/sift.dev
+INFO: Elapsed time: 0.368s, Critical Path: 0.01s
+INFO: 2 processes: 2 internal.
+INFO: Build completed successfully, 2 total actions
+INFO: Running command line: bazel-bin/sift/sift.dev
+error: a `from` line stands at the top of its file, above every declaration, fixity line and block, so that a name means the same all the way down; move this line there
+  --> sift/proofs/Lib.antt:21:1
+   |
+21 | from Rattle.sift.crate.needs use find-returns-clause-miss-goal
+   | ^^^^
+
+found 1 error
