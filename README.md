@@ -15,7 +15,7 @@ mkdir lab   # then create lab/MODULE.bazel, lab/.bazelrc and lab/.bazelversion, 
 ## Usage
 
 ```sh
-R=/home/diego/lab-rattle/rattle-tools/rattle_tools.py
+R=path/to/rattle-tools/rattle_tools.py   # wherever you cloned this repository
 
 # Scaffold a crate (the five files of SKILL.md, read from the skill) inside the lab workspace
 python3 $R new sift --dir lab                    # add --skill PATH to use another SKILL.md
@@ -64,7 +64,7 @@ Exit codes of `dev`: `0` no open goals, `1` open goals or errors, `2` Bazel fail
 ## Tests
 
 ```sh
-cd /home/diego/lab-rattle/rattle-tools
+cd rattle-tools
 python3 -m unittest -v test_rattle_tools.py
 ```
 
@@ -84,6 +84,23 @@ The tests check that answering the goal moves it from open to closed. If the ant
 - `explain` scores each row by the share of the message's words it contains (0 to 1), shows at most three rows, and shows none when the best row is below `--min-score` (default 0.3). Word overlap is still only a guess, so check a hint before you apply it.
 - `new` reads its templates from the "A whole crate" section of SKILL.md. If that section changes shape, `new` fails with a message that names what is missing; it never falls back to copies.
 
-## Attribution
+## Reproducibility
 
-The templates and hints are based on `skills/rattle` from Rattle, Apache-2.0, Copyright 2026 Anthropic PBC. See [NOTICE](NOTICE).
+- The fixtures were captured against Rattle commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` (`git -C rattle/rattle rev-parse HEAD`), with Python 3.10.12 and Bazel 9.3.1.
+- The fixtures contain no absolute paths, so the tests do not depend on where the repository is checked out.
+
+## Using it with Claude Code
+
+Add this to the `CLAUDE.md` of a Rattle project:
+
+```markdown
+## Rattle proofs
+
+- Iterate with `python3 <path>/rattle_tools.py dev <crate> --root <workspace> --json`. Work through `open`, using `facts` and `hint`.
+- The only verdict is `python3 <path>/rattle_tools.py verify <crate> --root <workspace>`. Trust its exit code, not `dev`.
+- Never weaken a contract or a `requires`, and never add `proved = False`, `unproved` or `axioms`, unless the user asks. If a claim cannot be proved, say which goal is still open and why.
+```
+
+## License and attribution
+
+Apache-2.0, see [LICENSE](LICENSE). The templates and hints are based on `skills/rattle` from https://github.com/anthropics/rattle (Apache-2.0, Copyright 2026 Anthropic PBC). See [NOTICE](NOTICE).
