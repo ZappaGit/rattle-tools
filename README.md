@@ -17,8 +17,8 @@ mkdir lab   # then create lab/MODULE.bazel, lab/.bazelrc and lab/.bazelversion, 
 ```sh
 R=/home/diego/lab-rattle/rattle-tools/rattle_tools.py
 
-# Scaffold a crate (the five files of SKILL.md) inside the lab workspace
-python3 $R new sift --dir lab
+# Scaffold a crate (the five files of SKILL.md, read from the skill) inside the lab workspace
+python3 $R new sift --dir lab                    # add --skill PATH to use another SKILL.md
 
 # Iterate: run the crate's .dev target and list its open goals
 python3 $R dev sift --root lab
@@ -81,7 +81,7 @@ The tests check that answering the goal moves it from open to closed. If the ant
 ## Limitations
 
 - `explain` compares words, so it can propose a loosely related row. Check it before you apply it.
-- The `new` templates are copied from the `sift` example in SKILL.md. If the skill changes, update `TEMPLATES` in `rattle_tools.py`.
+- `new` reads its templates from the "A whole crate" section of SKILL.md. If that section changes shape, `new` fails with a message that names what is missing; it never falls back to copies.
 
 ## Attribution
 

@@ -221,38 +221,74 @@ class ExplainTest(unittest.TestCase):
         self.assertEqual(matches, [])
 
 
+SKILL_FIXTURE = FIXTURES / "SKILL_whole_crate.md"
+FILES = ["BUILD.bazel", "src/lib.rt", "specs/Lib.antt", "proofs/Lib.antt", "proofs/Invariants.antt"]
+
+
+class TemplateFromSkillTest(unittest.TestCase):
+    def test_reads_the_five_files_of_the_whole_crate_section(self):
+        # Arrange
+        skill = SKILL_FIXTURE.read_text(encoding="utf-8")
+
+        # Act
+        templates = rt.read_templates(skill)
+
+        # Assert
+        self.assertEqual(sorted(templates), sorted(FILES))
+        self.assertIn('rattle_library(name = "sift"', templates["BUILD.bazel"])
+        self.assertIn("abbrev pub below", templates["specs/Lib.antt"])
+
+    def test_imports_are_pasted_where_the_skill_says_the_imports_above(self):
+        templates = rt.read_templates(SKILL_FIXTURE.read_text(encoding="utf-8"))
+        for name in ["specs/Lib.antt", "proofs/Invariants.antt", "proofs/Lib.antt"]:
+            self.assertNotIn("-- the imports above", templates[name], name)
+            self.assertIn("from Prim.Native.Nat use suc, zero", templates[name], name)
+
+    def test_missing_section_fails_with_a_clear_message(self):
+        with self.assertRaises(rt.SkillError) as context:
+            rt.read_templates("# Some other document\n")
+        self.assertIn("## A whole crate", str(context.exception))
+
+    def test_missing_file_block_fails_naming_the_file(self):
+        # Arrange: the Lib.antt marker is renamed, so its block has no path
+        skill = SKILL_FIXTURE.read_text(encoding="utf-8").replace("`proofs/Lib.antt`", "`renamed.antt`")
+
+        # Act / Assert
+        with self.assertRaises(rt.SkillError) as context:
+            rt.read_templates(skill)
+        self.assertIn("proofs/Lib.antt", str(context.exception))
+
+
 class ScaffoldTest(unittest.TestCase):
+    def setUp(self):
+        self.templates = rt.read_templates(SKILL_FIXTURE.read_text(encoding="utf-8"))
+
     def test_new_crate_has_the_five_files_and_uses_its_name(self):
         # Arrange
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "demo"
 
             # Act
-            rt.scaffold("demo", target)
+            rt.scaffold("demo", target, self.templates)
 
             # Assert
-            for relative in [
-                "BUILD.bazel",
-                "src/lib.rt",
-                "specs/Lib.antt",
-                "proofs/Lib.antt",
-                "proofs/Invariants.antt",
-            ]:
+            for relative in FILES:
                 self.assertTrue((target / relative).is_file(), relative)
             build = (target / "BUILD.bazel").read_text(encoding="utf-8")
             self.assertIn('rattle_library(name = "demo"', build)
-            self.assertNotIn("{name}", (target / "proofs" / "Lib.antt").read_text(encoding="utf-8"))
+            self.assertIn("Rattle.demo.crate.given", (target / "proofs" / "Invariants.antt").read_text(encoding="utf-8"))
+            self.assertNotIn("Rattle.sift.", (target / "proofs" / "Invariants.antt").read_text(encoding="utf-8"))
 
     def test_refuses_to_overwrite_an_existing_crate(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "demo"
             target.mkdir()
             with self.assertRaises(FileExistsError):
-                rt.scaffold("demo", target)
+                rt.scaffold("demo", target, self.templates)
 
     def test_rejects_names_that_are_not_rattle_identifiers(self):
         with self.assertRaises(ValueError):
-            rt.scaffold("Bad-Name", Path("/nonexistent/x"))
+            rt.scaffold("Bad-Name", Path("/nonexistent/x"), self.templates)
 
 
 class StateTest(unittest.TestCase):

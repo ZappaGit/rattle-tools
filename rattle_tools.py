@@ -26,6 +26,7 @@ BACKTICK_RE = re.compile(r"`([^`]+)`")
 SNIPPET_RE = re.compile(r"^\d*\s*\|")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ERRORS_MD = Path(__file__).resolve().parent.parent / "rattle" / "skills" / "rattle" / "references" / "errors.md"
+SKILL_MD = Path(__file__).resolve().parent.parent / "rattle" / "skills" / "rattle" / "SKILL.md"
 TAIL_LINES = 25
 MIN_WORD = 4
 MAX_HINTS = 3
@@ -371,20 +372,70 @@ def _dev_failed_to_run(args: argparse.Namespace, label: str, output: str, exit_c
     return 2
 
 
-def scaffold(name: str, target: Path) -> None:
+class SkillError(Exception):
+    """The skill file does not have the section or the file blocks that the templates need."""
+
+
+WHOLE_CRATE_HEADING = "## A whole crate"
+IMPORTS_MARKER = "from Prim.Native.Nat use"
+IMPORTS_PLACEHOLDER = "-- the imports above"
+CRATE_FILES = ["BUILD.bazel", "src/lib.rt", "specs/Lib.antt", "proofs/Lib.antt", "proofs/Invariants.antt"]
+FILE_MARKER_RE = re.compile(r"^`([\w./-]+)`", re.MULTILINE)
+FENCE_RE = re.compile(r"```[a-z]*\n(.*?)```", re.DOTALL)
+
+
+def _whole_crate_section(skill: str) -> str:
+    start = skill.find(WHOLE_CRATE_HEADING)
+    if start < 0:
+        raise SkillError(f"No '{WHOLE_CRATE_HEADING}' section in the skill file.")
+    end = skill.find("\n## ", start + len(WHOLE_CRATE_HEADING))
+    return skill[start:] if end < 0 else skill[start:end]
+
+
+def read_templates(skill: str) -> dict[str, str]:
+    """Reads the five crate files from the 'A whole crate' section of SKILL.md.
+
+    Each file's template is the first code block after its path line. The shared import block
+    replaces the '-- the imports above' placeholder, as the skill instructs. Names stay as
+    written ('sift'); scaffold() renames them.
+    """
+    section = _whole_crate_section(skill)
+    blocks = [(match.start(), match.group(1)) for match in FENCE_RE.finditer(section)]
+    imports = next((text for _, text in blocks if IMPORTS_MARKER in text), None)
+    if imports is None:
+        raise SkillError(f"No import block ('{IMPORTS_MARKER} ...') in the '{WHOLE_CRATE_HEADING}' section.")
+    templates: dict[str, str] = {}
+    for marker in FILE_MARKER_RE.finditer(section):
+        block = next((text for start, text in blocks if start > marker.start()), None)
+        if block is not None and marker.group(1) in CRATE_FILES:
+            templates[marker.group(1)] = block.replace(IMPORTS_PLACEHOLDER, imports.rstrip("\n"))
+    missing = [name for name in CRATE_FILES if name not in templates]
+    if missing:
+        raise SkillError(f"No template for {', '.join(missing)} in the '{WHOLE_CRATE_HEADING}' section.")
+    return templates
+
+
+def scaffold(name: str, target: Path, templates: dict[str, str]) -> None:
     if not NAME_RE.match(name):
         raise ValueError(f"'{name}' must be lowercase letters, digits and underscores, starting with a letter")
     if target.exists():
         raise FileExistsError(f"{target} already exists")
-    for relative, text in TEMPLATES.items():
+    for relative in CRATE_FILES:
         path = target / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text.replace("{name}", name), encoding="utf-8")
+        path.write_text(re.sub(r"\bsift\b", name, templates[relative]), encoding="utf-8")
 
 
 def run_new(args: argparse.Namespace) -> int:
+    skill_path = Path(args.skill) if args.skill else SKILL_MD
+    try:
+        templates = read_templates(skill_path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise SystemExit(f"Cannot read the skill file {skill_path}: {error}. Pass --skill PATH.")
+    except SkillError as error:
+        raise SystemExit(f"{error} Check the file {skill_path} or pass --skill PATH.")
     target = Path(args.dir) / args.name if args.dir else Path.cwd() / args.name
-    scaffold(args.name, target)
+    scaffold(args.name, target, templates)
     print(f"Created {target}. Next: cd to the workspace and run `python3 rattle-tools/rattle_tools.py dev {args.name}`.")
     return 0
 
@@ -401,88 +452,6 @@ def run_explain(args: argparse.Namespace) -> int:
     for match in matches:
         print(f"Seen:  {match.seen}\nCause: {match.cause}\nWrite: {match.write}\n")
     return 0
-
-
-IMPORTS = """from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
-    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
-    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use
-    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
-    swap_permutes, take_next
-from native.List use
-    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
-from std.List use Perm, append-nil, append_assoc, map, reverse
-use std.List.Perm
-from std.Path use ap, subst, sym, ◌∙◌
-"""
-
-TEMPLATES = {
-    "BUILD.bazel": 'load("@rattle//bazel:rules.bzl", "rattle_library")\n\n'
-    'rattle_library(name = "{name}", deps = ["@rattle//library/std"])\n',
-    "src/lib.rt": """#![targets("x86_64-linux")]
-
-ghost { from native.List use get_elem? as item_at };
-
-#[total]
-pub fn small(items: &[u32], limit: u32) -> Vec<u32>
-    ensures { result ≡ specs.below limit items.now }
-{
-    let mut kept = Vec::new();
-    for &x in items {
-        if x < limit {
-            kept.push(x);
-        }
-    }
-    kept
-}
-
-#[total]
-pub fn find(items: &[u32], key: u32) -> Option<usize>
-    ensures hit { (i : ℕ) → result ≡ Some i → item_at items.now i ≡ Some key }
-    ensures miss { result ≡ None → (i : ℕ) → item_at items.now i ≢ Some key }
-{
-    let mut i = 0;
-    while i < items.len() {
-        if items[i] == key {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-""",
-    "specs/Lib.antt": "-- the imports above\n\n" + IMPORTS + """
-abbrev pub below : ℕ → List ℕ → List ℕ
-below _ [] = []
-below limit (x ∷ rest) = cond (ltb x limit) [ x ] [] ++ below limit rest
-""",
-    "proofs/Invariants.antt": """from RattleGenerated.Prelude use ThisTarget
-mod invariants ⦃this_target : ThisTarget⦄ where
-
-from Rattle.{name}.crate.given use find-given, small-given
-from Rattle.{name}.specs use below
-""" + IMPORTS + """
-abbrev pub small {𝓁} : small-given {𝓁, _}
-small = record {
-  loop-x = λ now. now.kept ++ below now.limit now.x-iterator ≡ below now.limit now.items.now;
-}
-
-abbrev pub find {𝓁} : find-given {𝓁, _}
-find = record {
-  loop-i = λ now. (j : ℕ) → j < now.i → get_elem? now.items.now j ≢ Some now.key;
-  loop-i-measure = λ now. length now.items - now.i;
-}
-""",
-    "proofs/Lib.antt": """from RattleGenerated.Prelude use ThisTarget
-mod proofs ⦃this_target : ThisTarget⦄ where
-
-from Rattle.core.specs.Lemmas.Auto use auto
-""" + IMPORTS + """
-pub ruleset default_tactic = (auto, append-nil, append_assoc)
-""",
-}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -513,6 +482,7 @@ def build_parser() -> argparse.ArgumentParser:
     new = commands.add_parser("new", help="scaffold a crate with the five files from SKILL.md")
     new.add_argument("name", help="crate name, e.g. sift")
     new.add_argument("--dir", help="parent folder (default: current folder)")
+    new.add_argument("--skill", help="path to SKILL.md (default: the one in this repository)")
     new.set_defaults(func=run_new)
     return parser
 
