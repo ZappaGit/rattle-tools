@@ -146,6 +146,64 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(summary["exit_code"], 1)
 
 
+REQUIRED_DEV_KEYS = {"target", "verdict", "open", "closed", "new", "still_open", "log"}
+REQUIRED_OPEN_KEYS = {"id", "function", "goal", "facts", "file", "line", "hint"}
+
+
+class JsonSchemaTest(unittest.TestCase):
+    def test_dev_payload_has_the_documented_keys_and_open_entries(self):
+        # Arrange
+        problems = rt.parse_problems(read_fixture("dev_sift_before.txt"))
+        errors_md = ERRORS_MD.read_text(encoding="utf-8")
+        comparison = rt.Comparison(comparable=True, had_state=False, closed=[], new=["find::returns-clause-miss"], still_open=[])
+
+        # Act
+        payload = rt.dev_payload("sift", problems, comparison, "log.txt", errors_md)
+
+        # Assert
+        self.assertTrue(REQUIRED_DEV_KEYS <= set(payload))
+        self.assertIs(payload["verdict"], False)
+        self.assertEqual(payload["new"], ["find::returns-clause-miss"])
+        self.assertEqual(len(payload["open"]), 1)
+        entry = payload["open"][0]
+        self.assertTrue(REQUIRED_OPEN_KEYS <= set(entry))
+        self.assertEqual(entry["id"], "find::returns-clause-miss")
+        self.assertEqual(entry["function"], "find")
+        self.assertEqual(entry["goal"], "returns-clause-miss")
+        self.assertEqual(entry["file"], "sift/src/lib.rt")
+        self.assertEqual(entry["line"], 30)
+        self.assertIsInstance(entry["facts"], list)
+        self.assertIsInstance(entry["hint"], (str, type(None)))
+
+    def test_payload_is_serialisable_json(self):
+        problems = rt.parse_problems(read_fixture("dev_sift_before.txt"))
+        comparison = rt.Comparison(True, False, [], [], [])
+        payload = rt.dev_payload("sift", problems, comparison, "log.txt", ERRORS_MD.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(json.dumps(payload))["target"], "sift")
+
+    def test_explain_payload_lists_matches_with_a_score(self):
+        matches = rt.explain("open `returns` after `.filter(..).count()`", ERRORS_MD.read_text(encoding="utf-8"))
+        payload = rt.explain_payload(matches)
+        self.assertTrue(payload)
+        self.assertEqual(set(payload[0]), {"seen", "cause", "write", "score"})
+
+    def test_in_json_mode_human_messages_go_to_stderr(self):
+        # Arrange
+        import io
+        import contextlib
+
+        out, err = io.StringIO(), io.StringIO()
+
+        # Act
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rt.say(True, "a human message")
+            rt.say(False, "a plain message")
+
+        # Assert
+        self.assertEqual(out.getvalue(), "a plain message\n")
+        self.assertEqual(err.getvalue(), "a human message\n")
+
+
 class ExplainTest(unittest.TestCase):
     def test_finds_table_rows_whose_seen_text_shares_words(self):
         # Arrange

@@ -23,6 +23,7 @@ FOUND_RE = re.compile(r"^found \d+ errors?$")
 LOCATION_RE = re.compile(r"^\s*--> (.+?):(\d+):\d+$")
 GOAL_RE = re.compile(r"^\s+goal (\S+), line (\d+) : (.*)$")
 BACKTICK_RE = re.compile(r"`([^`]+)`")
+SNIPPET_RE = re.compile(r"^\d*\s*\|")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ERRORS_MD = Path(__file__).resolve().parent.parent / "rattle" / "skills" / "rattle" / "references" / "errors.md"
 TAIL_LINES = 25
@@ -183,12 +184,14 @@ def summary_lines(problems: list[Problem], facts: bool, errors_md: str) -> list[
     return lines
 
 
-def _hint_lines(message: str, errors_md: str) -> list[str]:
+def _best_write(message: str, errors_md: str) -> str | None:
     matches = explain(message, errors_md)
-    if not matches:
-        return []
-    best = matches[0]
-    return [f"  hint (errors.md): {best.write}"]
+    return matches[0].write if matches else None
+
+
+def _hint_lines(message: str, errors_md: str) -> list[str]:
+    write = _best_write(message, errors_md)
+    return [f"  hint (errors.md): {write}"] if write else []
 
 
 def diff_lines(closed: list[str], new: list[str], still_open: list[str], had_state: bool) -> list[str]:
@@ -217,16 +220,83 @@ def _state_name(label: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_")
 
 
-def _comparison(state_file: Path, problems: list[Problem]) -> list[str]:
+@dataclass
+class Comparison:
+    comparable: bool
+    had_state: bool
+    closed: list[str]
+    new: list[str]
+    still_open: list[str]
+
+
+def compare_runs(state_file: Path, problems: list[Problem]) -> Comparison:
     """Compares with the last comparable run. A run that isn't comparable neither reports nor saves."""
     if not comparable(problems):
-        return ["Diff skipped: an error has no goal, so a missing goal proves nothing. Fix that error and rerun."]
+        return Comparison(False, state_file.is_file(), [], [], [])
     had_state = state_file.is_file()
     previous = load_state(state_file)
     current = goal_keys(problems)
     closed, new, still_open = diff_goals(previous, current)
     save_state(state_file, current)
-    return diff_lines(closed, new, still_open, had_state)
+    return Comparison(True, had_state, closed, new, still_open)
+
+
+def comparison_lines(comparison: Comparison) -> list[str]:
+    if not comparison.comparable:
+        return ["Diff skipped: an error has no goal, so a missing goal proves nothing. Fix that error and rerun."]
+    return diff_lines(comparison.closed, comparison.new, comparison.still_open, comparison.had_state)
+
+
+def facts_of(problem: Problem) -> list[str]:
+    """Best effort: the lines between the error header and its first goal, without the source snippet."""
+    facts = []
+    for line in problem.body:
+        if GOAL_RE.match(line):
+            break
+        stripped = line.strip()
+        if stripped and not stripped.startswith("-->") and not SNIPPET_RE.match(stripped):
+            facts.append(stripped)
+    return facts
+
+
+def dev_payload(target: str, problems: list[Problem], comparison: Comparison, log: str, errors_md: str) -> dict:
+    """The JSON that `dev --json` prints. `.dev` never gives a verdict, so `verdict` is always false."""
+    open_goals = [
+        {
+            "id": f"{subject_of(problem)}::{goal.name}",
+            "function": subject_of(problem),
+            "goal": goal.name,
+            "facts": facts_of(problem),
+            "file": problem.location.rsplit(":", 1)[0] if problem.location else None,
+            "line": goal.line,
+            "hint": _best_write(problem.message, errors_md),
+        }
+        for problem in problems
+        for goal in problem.goals
+    ]
+    return {
+        "target": target,
+        "verdict": False,
+        "comparable": comparison.comparable,
+        "open": open_goals,
+        "closed": comparison.closed,
+        "new": comparison.new,
+        "still_open": comparison.still_open,
+        "log": log,
+    }
+
+
+def explain_payload(matches: list[Match]) -> list[dict]:
+    return [{"seen": m.seen, "cause": m.cause, "write": m.write, "score": m.score} for m in matches]
+
+
+def say(as_json: bool, text: str) -> None:
+    """Human messages go to stderr when stdout must hold only JSON."""
+    print(text, file=sys.stderr if as_json else sys.stdout)
+
+
+def emit_json(payload: object) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 def _workspace(args: argparse.Namespace) -> Path:
@@ -246,6 +316,9 @@ def run_verify(args: argparse.Namespace) -> int:
     log_file.parent.mkdir(parents=True, exist_ok=True)
     log_file.write_text(output, encoding="utf-8")
     summary = verify_summary(args.target, result.returncode, str(log_file))
+    if args.json:
+        emit_json(summary)
+        return summary["exit_code"]
     if not summary["verdict"]:
         print("\n".join(output.splitlines()[-TAIL_LINES:]))
     print(f"Verdict: {'PASS' if summary['verdict'] else 'FAIL'} (bazel build exit {summary['exit_code']}).")
@@ -262,26 +335,40 @@ def run_dev(args: argparse.Namespace) -> int:
     result = subprocess.run(command, cwd=workspace, capture_output=True, text=True, check=False)
     output = result.stdout + result.stderr
     problems = parse_problems(output)
-    if not problems and not passed_trial(output):
-        print("\n".join(output.splitlines()[-TAIL_LINES:]))
-        print(f"`bazel run {label}` ended without a trial result (exit {result.returncode}). Output above.")
-        return 2
-
     state_file = state_dir() / f"{_state_name(label)}.json"
     log_file = state_file.with_suffix(".last.log")
     log_file.parent.mkdir(parents=True, exist_ok=True)
     log_file.write_text(output, encoding="utf-8")
+    if not problems and not passed_trial(output):
+        return _dev_failed_to_run(args, label, output, result.returncode, str(log_file))
 
-    for line in summary_lines(problems, args.facts, ERRORS_MD.read_text(encoding="utf-8")):
-        print(line)
-    for line in _comparison(state_file, problems):
-        print(line)
-    print(f"Full log: {log_file}")
+    errors_md = ERRORS_MD.read_text(encoding="utf-8")
+    comparison = compare_runs(state_file, problems)
+    if args.json:
+        emit_json(dev_payload(args.target, problems, comparison, str(log_file), errors_md))
+    else:
+        for line in summary_lines(problems, args.facts, errors_md):
+            print(line)
+        for line in comparison_lines(comparison):
+            print(line)
+        print(f"Full log: {log_file}")
     if not problems:
-        print(f"Sin metas abiertas en .dev. Veredicto: ejecuta `rattle_tools.py verify {_crate_args(args)}`")
+        say(args.json, f"Sin metas abiertas en .dev. Veredicto: ejecuta `rattle_tools.py verify {_crate_args(args)}`")
         return 0
-    print("`.dev` gives no verdict. Run `bazel build` when the goals are answered.")
+    say(args.json, "`.dev` gives no verdict. Run `bazel build` when the goals are answered.")
     return 1
+
+
+def _dev_failed_to_run(args: argparse.Namespace, label: str, output: str, exit_code: int, log: str) -> int:
+    tail = "\n".join(output.splitlines()[-TAIL_LINES:])
+    message = f"`bazel run {label}` ended without a trial result (exit {exit_code}). Output above."
+    if args.json:
+        print(tail, file=sys.stderr)
+        emit_json({"target": args.target, "verdict": False, "error": message, "exit_code": exit_code, "log": log})
+    else:
+        print(tail)
+        print(message)
+    return 2
 
 
 def scaffold(name: str, target: Path) -> None:
@@ -305,6 +392,9 @@ def run_new(args: argparse.Namespace) -> int:
 def run_explain(args: argparse.Namespace) -> int:
     message = sys.stdin.read() if args.message == "-" else args.message
     matches = explain(message, ERRORS_MD.read_text(encoding="utf-8"))
+    if args.json:
+        emit_json(explain_payload(matches))
+        return 0 if matches else 1
     if not matches:
         print("No row in errors.md shares words with that message. Search the page by a few plain words.")
         return 1
@@ -406,15 +496,18 @@ def build_parser() -> argparse.ArgumentParser:
     dev.add_argument("--only", help="check only functions whose names start with PREFIX")
     dev.add_argument("--facts", action="store_true", help="also print what each goal may use")
     dev.add_argument("--root", help="Bazel workspace (default: nearest MODULE.bazel above the current folder)")
+    dev.add_argument("--json", action="store_true", help="print one JSON object on stdout")
     dev.set_defaults(func=run_dev)
 
     verify = commands.add_parser("verify", help="the verdict: bazel build of the crate, exit code passed through")
     verify.add_argument("target", help="lab/sift or //lab/sift:sift")
     verify.add_argument("--root", help="Bazel workspace (default: nearest MODULE.bazel above the current folder)")
+    verify.add_argument("--json", action="store_true", help="print one JSON object on stdout")
     verify.set_defaults(func=run_verify)
 
     explain_cmd = commands.add_parser("explain", help="match a message against references/errors.md")
     explain_cmd.add_argument("message", help="the message text, or - to read stdin")
+    explain_cmd.add_argument("--json", action="store_true", help="print one JSON object on stdout")
     explain_cmd.set_defaults(func=run_explain)
 
     new = commands.add_parser("new", help="scaffold a crate with the five files from SKILL.md")

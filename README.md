@@ -38,6 +38,16 @@ some_command 2>&1 | python3 $R explain -
 python3 $R verify sift --root lab   # Verdict: PASS (bazel build exit 0).
 ```
 
+## JSON for agents
+
+`dev`, `verify` and `explain` accept `--json`. Stdout then holds exactly one JSON object; human messages go to stderr.
+
+- `dev --json`: `{"target", "verdict": false, "comparable", "open": [{"id", "function", "goal", "facts", "file", "line", "hint"}], "closed", "new", "still_open", "log"}`. `id` is `function::goal`. `verdict` is always `false` because `.dev` gives no verdict. `comparable` is `false` when an error has no goal, in which case `closed`, `new` and `still_open` are empty.
+- `verify --json`: `{"target", "verdict", "exit_code", "log"}`.
+- `explain --json`: a list of `{"seen", "cause", "write", "score"}`.
+
+If `dev` cannot run Bazel at all, `--json` prints `{"target", "verdict": false, "error", "exit_code", "log"}` and exits with 2.
+
 ## What `dev` does
 
 - Runs `bazel run //PKG:NAME.dev` (`-- --only PREFIX` when `--only` is given).
