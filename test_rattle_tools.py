@@ -220,6 +220,31 @@ class ExplainTest(unittest.TestCase):
         matches = rt.explain("zzqq xxyy", ERRORS_MD.read_text(encoding="utf-8"))
         self.assertEqual(matches, [])
 
+    def test_scores_are_between_0_and_1_and_at_most_three_rows_are_returned(self):
+        matches = rt.explain("open returns after filter count", ERRORS_MD.read_text(encoding="utf-8"))
+        self.assertLessEqual(len(matches), 3)
+        self.assertTrue(all(0 < match.score <= 1 for match in matches))
+        self.assertEqual(matches[0].score, 1.0)
+
+    def test_a_weak_best_match_below_the_threshold_gives_no_match(self):
+        # Only one of five words is shared, so the score (0.2) is below the default 0.3
+        matches = rt.explain("open zzqq xxyy wwvv qqzz", ERRORS_MD.read_text(encoding="utf-8"))
+        self.assertEqual(matches, [])
+
+    def test_min_score_can_lower_the_threshold(self):
+        matches = rt.explain("open zzqq xxyy wwvv qqzz", ERRORS_MD.read_text(encoding="utf-8"), min_score=0.2)
+        self.assertTrue(matches)
+
+    def test_cli_prints_the_no_match_sentence(self):
+        import io
+        import contextlib
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = rt.main(["explain", "zzqq xxyy wwvv qqzz"])
+        self.assertEqual(code, 1)
+        self.assertIn("Sin coincidencia fiable", out.getvalue())
+
 
 SKILL_FIXTURE = FIXTURES / "SKILL_whole_crate.md"
 FILES = ["BUILD.bazel", "src/lib.rt", "specs/Lib.antt", "proofs/Lib.antt", "proofs/Invariants.antt"]

@@ -30,6 +30,7 @@ SKILL_MD = Path(__file__).resolve().parent.parent / "rattle" / "skills" / "rattl
 TAIL_LINES = 25
 MIN_WORD = 4
 MAX_HINTS = 3
+MIN_SCORE = 0.3
 PASS_MARK = "passes its trial"
 
 
@@ -53,7 +54,7 @@ class Match:
     seen: str
     cause: str
     write: str
-    score: int
+    score: float
 
 
 def parse_problems(text: str) -> list[Problem]:
@@ -159,15 +160,23 @@ def _table_rows(markdown: str) -> list[list[str]]:
     return rows
 
 
-def explain(message: str, markdown: str) -> list[Match]:
-    """Ranks the rows of errors.md by how many words they share with the message."""
+def explain(message: str, markdown: str, min_score: float = MIN_SCORE) -> list[Match]:
+    """Ranks the rows of errors.md by the share of the message's words that they contain (0 to 1).
+
+    Returns at most MAX_HINTS rows, and nothing at all unless the best row reaches min_score.
+    """
     query = _words(message)
+    if not query:
+        return []
     scored = []
     for seen, cause, write in _table_rows(markdown):
-        score = len(query & _words(seen))
-        if score >= min(2, len(query)) and score > 0:
+        score = round(len(query & _words(seen)) / len(query), 2)
+        if score > 0:
             scored.append(Match(seen, cause, write, score))
-    return sorted(scored, key=lambda match: -match.score)[:MAX_HINTS]
+    ranked = sorted(scored, key=lambda match: -match.score)
+    if not ranked or ranked[0].score < min_score:
+        return []
+    return [match for match in ranked if match.score >= min_score][:MAX_HINTS]
 
 
 def summary_lines(problems: list[Problem], facts: bool, errors_md: str) -> list[str]:
@@ -442,12 +451,12 @@ def run_new(args: argparse.Namespace) -> int:
 
 def run_explain(args: argparse.Namespace) -> int:
     message = sys.stdin.read() if args.message == "-" else args.message
-    matches = explain(message, ERRORS_MD.read_text(encoding="utf-8"))
+    matches = explain(message, ERRORS_MD.read_text(encoding="utf-8"), args.min_score)
     if args.json:
         emit_json(explain_payload(matches))
         return 0 if matches else 1
     if not matches:
-        print("No row in errors.md shares words with that message. Search the page by a few plain words.")
+        print("Sin coincidencia fiable: ninguna fila de errors.md llega al umbral. Busca en la página por unas pocas palabras.")
         return 1
     for match in matches:
         print(f"Seen:  {match.seen}\nCause: {match.cause}\nWrite: {match.write}\n")
@@ -477,6 +486,7 @@ def build_parser() -> argparse.ArgumentParser:
     explain_cmd = commands.add_parser("explain", help="match a message against references/errors.md")
     explain_cmd.add_argument("message", help="the message text, or - to read stdin")
     explain_cmd.add_argument("--json", action="store_true", help="print one JSON object on stdout")
+    explain_cmd.add_argument("--min-score", type=float, default=MIN_SCORE, help="threshold from 0 to 1 (default 0.3)")
     explain_cmd.set_defaults(func=run_explain)
 
     new = commands.add_parser("new", help="scaffold a crate with the five files from SKILL.md")

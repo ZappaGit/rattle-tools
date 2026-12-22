@@ -27,6 +27,7 @@ python3 $R dev sift --root lab --only find --facts   # only functions starting w
 # Look up a message in references/errors.md
 python3 $R explain "open \`returns\` after \`.filter(..).count()\`"
 some_command 2>&1 | python3 $R explain -
+python3 $R explain "..." --min-score 0.5   # stricter: default 0.3
 ```
 
 ## `dev` and `verify`
@@ -80,7 +81,7 @@ The tests check that answering the goal moves it from open to closed. If the ant
 
 ## Limitations
 
-- `explain` compares words, so it can propose a loosely related row. Check it before you apply it.
+- `explain` scores each row by the share of the message's words it contains (0 to 1), shows at most three rows, and shows none when the best row is below `--min-score` (default 0.3). Word overlap is still only a guess, so check a hint before you apply it.
 - `new` reads its templates from the "A whole crate" section of SKILL.md. If that section changes shape, `new` fails with a message that names what is missing; it never falls back to copies.
 
 ## Attribution
